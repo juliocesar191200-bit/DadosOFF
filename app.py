@@ -62,7 +62,7 @@ def _salvar_cfg():
 
 app = Flask(__name__, template_folder=TEMPLATE_DIR)
 
-BUILD_VERSION = "1.4 · 04/12/2026"
+BUILD_VERSION = "1.5 · 04/12/2026"
 
 jobs      = {}
 jobs_lock = threading.Lock()
@@ -270,19 +270,23 @@ def process_timer(job_id, input_path, output_path):
         with jobs_lock:
             jobs[job_id]['pct'] = p
 
-    args = dict(segundos=job['timer_seg'], fundo=job.get('fundo'), progresso=prog)
+    args = dict(segundos=job['timer_seg'], fundo=job.get('fundo'), progresso=prog,
+                reencodar=job.get('reencodar', True))
     try:
         with jobs_lock:
             jobs[job_id]['gpu'] = use_nvenc
-        timer_engine.montar(get_ffmpeg(), get_ffprobe(), input_path, output_path,
-                            use_nvenc=use_nvenc, **args)
+        r = timer_engine.montar(get_ffmpeg(), get_ffprobe(), input_path, output_path,
+                                use_nvenc=use_nvenc, **args)
     except Exception:
         if not use_nvenc:
             raise
         with jobs_lock:
             jobs[job_id]['gpu'] = False
-        timer_engine.montar(get_ffmpeg(), get_ffprobe(), input_path, output_path,
-                            use_nvenc=False, **args)
+        r = timer_engine.montar(get_ffmpeg(), get_ffprobe(), input_path, output_path,
+                                use_nvenc=False, **args)
+    with jobs_lock:
+        jobs[job_id]['reencodado'] = r.get('reencodado', True)
+        jobs[job_id]['forcado'] = r.get('forcado', False)
 
 
 def process_video(job_id, input_path, output_path, mode, quality='media'):
@@ -371,6 +375,7 @@ def upload():
             tmax = round(float(request.form.get('tmax', 10)) * 60)
         except ValueError:
             pass
+        reencodar = request.form.get('reencodar', '1') != '0'
         tmin = max(10, min(tmin, 3600))
         tmax = max(10, min(tmax, 3600))
 
@@ -408,7 +413,7 @@ def upload():
             if mode == 'timer':
                 seg = timer_engine.sortear_segundos(tmin, tmax)
                 jobs[job_id].update({'timer_seg': seg, 'timer': timer_engine.mmss(seg),
-                                     'fundo': fundo, 'pct': 0})
+                                     'fundo': fundo, 'pct': 0, 'reencodar': reencodar})
 
         t = threading.Thread(
             target=process_video,

@@ -256,6 +256,10 @@
     .nicho:hover .ndel { display: block; }
     .nicho.novo { border-style: dashed; display: flex; flex-direction: column; align-items: center; justify-content: center;
                   min-height: 182px; color: var(--text2); font-size: 13px; gap: 6px; }
+    .tcheck { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+    .tcheck input { width: 20px; height: 20px; margin-top: 2px; accent-color: #facc15; cursor: pointer; flex-shrink: 0; }
+    .tcheck b { font-size: 14px; }
+    .tcheck span { display: block; font-size: 12px; color: var(--text2); margin-top: 3px; line-height: 1.45; }
     .novo-form { display: none; margin-top: 12px; gap: 8px; align-items: center; flex-wrap: wrap; }
     .novo-form.show { display: flex; }
 
@@ -334,6 +338,14 @@
         até <input class="tnum" id="tMax" type="number" min="0.5" max="60" step="0.5" value="10" onchange="saveTimerPrefs()"> min
         <span style="margin-left:6px">— cada vídeo sai com um tempo diferente (ex.: 04:37, 07:12, 09:05)</span>
       </div>
+    </div>
+
+    <div class="tbox">
+      <label class="tcheck">
+        <input type="checkbox" id="tReenc" checked onchange="saveTimerPrefs()">
+        <div><b>🔄 Re-encodar o criativo (timer aleatório + re-encode)</b>
+          <span id="tReencTxt"></span></div>
+      </label>
     </div>
 
     <div class="tbox">
@@ -637,6 +649,7 @@
         fd.append('nicho', nichoSel);
         fd.append('tmin', document.getElementById('tMin').value);
         fd.append('tmax', document.getElementById('tMax').value);
+        fd.append('reencodar', document.getElementById('tReenc').checked ? '1' : '0');
       }
 
       try {
@@ -686,7 +699,8 @@
           clearInterval(iv);
           let subTxt = `Salvo: ${d.output_name}`;
           if (mode === 'timer') {
-            subTxt = `⏱ Timer ${d.timer} + vídeo → ${d.output_name}`;
+            const re = d.reencodado ? (d.forcado ? ' · re-encodado (formato não permitia sem)' : ' · re-encodado') : ' · criativo intacto';
+            subTxt = `⏱ Timer ${d.timer} + vídeo${re} → ${d.output_name}`;
           } else if (mode === 'reencode' && currentMode !== 'compress') {
             subTxt = `Re-encodado${d.gpu ? ' via RTX 3060' : ' via CPU'} → ${d.output_name}`;
           } else if (currentMode === 'compress' && d.savings != null) {
@@ -786,7 +800,16 @@
   function saveTimerPrefs() {
     localStorage.setItem('dadosoff_tmin', document.getElementById('tMin').value);
     localStorage.setItem('dadosoff_tmax', document.getElementById('tMax').value);
+    localStorage.setItem('dadosoff_reenc', document.getElementById('tReenc').checked ? '1' : '0');
+    textoReenc();
   }
+  function textoReenc() {
+    document.getElementById('tReencTxt').textContent = document.getElementById('tReenc').checked
+      ? 'Marcado: o vídeo inteiro (timer + criativo) é gerado de novo → arquivo com identidade nova, igual ao "Limpar + Re-encodar".'
+      : 'Desmarcado: só o timer é gerado e o criativo entra intacto, sem re-encodar → bem mais rápido e mantém a qualidade original (não muda a identidade).';
+  }
+  if (localStorage.getItem('dadosoff_reenc') === '0') document.getElementById('tReenc').checked = false;
+  textoReenc();
   if (localStorage.getItem('dadosoff_tmin')) document.getElementById('tMin').value = localStorage.getItem('dadosoff_tmin');
   if (localStorage.getItem('dadosoff_tmax')) document.getElementById('tMax').value = localStorage.getItem('dadosoff_tmax');
 

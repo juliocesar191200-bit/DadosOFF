@@ -1,6 +1,6 @@
 ﻿[Setup]
 AppName=DadosOFF
-AppVersion=1.4
+AppVersion=1.5
 AppPublisher=DadosOFF
 DefaultDirName={autopf}\DadosOFF
 DefaultGroupName=DadosOFF

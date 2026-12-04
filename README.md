@@ -30,6 +30,7 @@ O ffmpeg já vem dentro do instalador, não precisa instalar mais nada.
 - **Quantos vídeos quiser de uma vez:** arraste todos; eles entram numa fila e processam 2 por vez. Cada um sai com um tempo diferente.
 - **📂 Salvar vídeos com Timer em:** pasta própria só pros vídeos com timer (fica guardada pra próxima vez). Sai com o mesmo nome do original.
 - **Tempo:** escolha o mínimo e o máximo em minutos (padrão 4 a 10).
+- **🔄 Re-encodar o criativo** (vem marcado): o vídeo inteiro (timer + criativo) é gerado de novo, com identidade nova. Desmarcado: só o timer é gerado e o criativo entra intacto, sem re-encodar (bem mais rápido, mesma qualidade do original). Se o formato do vídeo não permitir a emenda direta, ele re-encoda sozinho e avisa.
 - **Fundo (nicho):** cadastre um nicho por produto (ex.: Emagrecimento, E.D) com uma **foto ou vídeo**; ele entra desfocado e escurecido atrás do timer. Sem nicho, usa um quadro desfocado do próprio vídeo.
 - O timer termina em 00:00 e entra o criativo com o som original (o timer é mudo). Os metadados também saem limpos.
 - Re-encodar/Comprimir usam a placa NVIDIA (NVENC) se tiver; se não tiver, usa o processador automaticamente (mais lento, mas funciona). O selo "RTX 3060" na tela é só visual.

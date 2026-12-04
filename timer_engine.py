@@ -74,11 +74,30 @@ def probe(ffprobe, path):
     if not (10 <= fps <= 120):
         fps = 30.0
     dur = float(d.get('format', {}).get('duration') or v.get('duration') or 0)
-    info = {'w': w - (w % 2), 'h': h - (h % 2), 'fps': round(fps, 3), 'dur': dur, 'audio': bool(a)}
+    fr = v.get('r_frame_rate') or v.get('avg_frame_rate') or '30/1'
+    try:
+        fr_ok = 10 <= float(fr.split('/')[0]) / float((fr.split('/') + ['1'])[1] or 1) <= 120
+    except Exception:
+        fr_ok = False
+    info = {'w': w - (w % 2), 'h': h - (h % 2), 'fps': round(fps, 3), 'dur': dur, 'audio': bool(a),
+            'fps_txt': fr if fr_ok else f'{round(fps, 3)}',
+            'vcodec': v.get('codec_name'), 'pix_fmt': v.get('pix_fmt'),
+            'profile': (v.get('profile') or '').lower(), 'rot': rot,
+            'par': (w % 2 == 0 and h % 2 == 0)}
     if a:
         info['sr'] = int(a.get('sample_rate') or 48000)
         info['ch'] = int(a.get('channels') or 2)
+        info['acodec'] = a.get('codec_name')
+        info['aprofile'] = (a.get('profile') or '').upper()
     return info
+
+
+def pode_emendar(info):
+    """Dá pra colar o timer na frente SEM re-encodar o criativo? (H.264 4:2:0 + AAC LC comum)"""
+    return (info['vcodec'] == 'h264' and info['pix_fmt'] in ('yuv420p', 'yuvj420p')
+            and info['rot'] == 0 and info['par']
+            and info['profile'] in ('high', 'main', 'constrained baseline', 'baseline')
+            and (not info['audio'] or (info.get('acodec') == 'aac' and info.get('aprofile') in ('LC', ''))))
 
 
 # ───────────────────────── fonte ─────────────────────────
@@ -174,14 +193,39 @@ def _esc(s):
     return s.replace('\\', '/').replace(':', r'\:').replace("'", r"\'")
 
 
+def _rodar(cmd, cwd):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=7200,
+                       creationflags=_NO_WINDOW)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or 'ffmpeg falhou')[-600:])
+
+
+def _emendar(ffmpeg, tmp, video, saida, info):
+    """Cola timer.ts + criativo (cópia direta, sem re-encodar) e grava o MP4 final."""
+    mapa = ['-map', '0:v:0'] + (['-map', '0:a:0'] if info['audio'] else [])
+    _rodar([ffmpeg, '-v', 'error', '-i', video] + mapa + [
+        '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-map_metadata', '-1',
+        '-f', 'mpegts', '-y', 'criativo.ts'], tmp)
+    with open(os.path.join(tmp, 'lista.txt'), 'w', encoding='utf-8') as f:
+        f.write("file 'timer.ts'\nfile 'criativo.ts'\n")
+    cmd = [ffmpeg, '-v', 'error', '-f', 'concat', '-safe', '0', '-i', 'lista.txt', '-c', 'copy']
+    if info['audio']:
+        cmd += ['-bsf:a', 'aac_adtstoasc']
+    cmd += ['-map_metadata', '-1', '-map_chapters', '-1', '-fflags', '+bitexact',
+            '-movflags', '+faststart', '-y', os.path.abspath(saida)]
+    _rodar(cmd, tmp)
+
+
 def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
-           progresso=None, cancelado=None):
+           progresso=None, cancelado=None, reencodar=True):
     """
     video     : criativo pronto
     saida     : arquivo final (timer + vídeo)
     segundos  : tempo inicial do timer (ex.: 277 = 04:37)
     fundo     : foto/vídeo do nicho; None = frame desfocado do próprio criativo
     progresso : callback(0..100)
+    reencodar : True  = timer + criativo re-encodados juntos (identidade nova)
+                False = só o timer é gerado; o criativo entra intacto (emenda sem re-encodar)
     """
     # o ffmpeg roda dentro da pasta temporária → caminhos absolutos
     if os.path.exists(ffmpeg):
@@ -192,7 +236,11 @@ def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
     if fundo:
         fundo = os.path.abspath(fundo)
     info = probe(ffprobe, video)
-    W, H, FPS = info['w'], info['h'], info['fps']
+    W, H = info['w'], info['h']
+    FPS = info['fps_txt']                        # taxa exata (ex.: 30/1, 30000/1001)
+    forcado = False
+    if not reencodar and not pode_emendar(info):
+        reencodar, forcado = True, True          # formato diferente → re-encoda pra não dar defeito
     T = int(segundos)
     SEG = T + 1                                  # +1 s segurando o 00:00
     s = min(W / 1080, H / 1350)
@@ -257,7 +305,7 @@ def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
             f.write(txt)
 
         fs = round(300 * s)
-        NF = int(round(SEG * FPS))                       # nº de quadros do timer
+        NF = int(round(SEG * info['fps']))                       # nº de quadros do timer
 
         # fundo de foto: já sai com a vinheta "assada" (1 overlay de tela cheia a menos)
         if not fundo_video:
@@ -276,7 +324,7 @@ def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
             ent += ['-i', p]
 
         def rep(i, extra=''):
-            return f'[{i}:v]loop=loop={NF}:size=1:start=0,setpts=N/({FPS}*TB){extra}'
+            return f'[{i}:v]loop=loop={NF}:size=1:start=0,setpts=N/(({FPS})*TB){extra}'
 
         g = []
         if fundo_video:
@@ -325,12 +373,17 @@ def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
             sr, ch = info['sr'], info['ch']
             lay = 'mono' if ch == 1 else 'stereo'
             g.append(f'anullsrc=r={sr}:cl={lay},atrim=0:{SEG},asetpts=N/SR/TB[ta]')
-            g.append(f'[0:a]aresample={sr},aformat=channel_layouts={lay}[ma]')
-        g.append(f'[0:v]scale={W}:{H},fps={FPS},setsar=1,format=yuv420p[mv]')
-        if info['audio']:
-            g.append('[tv][ta][mv][ma]concat=n=2:v=1:a=1[v][a]')
+        if reencodar:
+            if info['audio']:
+                g.append(f'[0:a]aresample={sr},aformat=channel_layouts={lay}[ma]')
+            g.append(f'[0:v]scale={W}:{H},fps={FPS},setsar=1,format=yuv420p[mv]')
+            if info['audio']:
+                g.append('[tv][ta][mv][ma]concat=n=2:v=1:a=1[v][a]')
+            else:
+                g.append('[tv][mv]concat=n=2:v=1:a=0[v]')
+            vout, aout = '[v]', '[a]'
         else:
-            g.append('[tv][mv]concat=n=2:v=1:a=0[v]')
+            vout, aout = '[tv]', '[ta]'
 
         with open(os.path.join(tmp, 'grafo.txt'), 'w', encoding='utf-8') as f:
             f.write(';\n'.join(g))
@@ -339,16 +392,24 @@ def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
             venc = ['-c:v', 'h264_nvenc', '-rc', 'constqp', '-qp', '21', '-preset', 'p4']
         else:
             venc = ['-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast']
+        meta = ['-map_metadata', '-1', '-map_chapters', '-1',
+                '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact']
         cmd = [ffmpeg, '-v', 'error', '-nostats', '-progress', 'pipe:1'] + ent + [
-            '-filter_complex_script', 'grafo.txt', '-map', '[v]']
+            '-filter_complex_script', 'grafo.txt', '-map', vout]
         if info['audio']:
-            cmd += ['-map', '[a]', '-c:a', 'aac', '-b:a', '192k']
-        cmd += venc + ['-pix_fmt', 'yuv420p', '-r', str(FPS),
-                       '-map_metadata', '-1', '-map_chapters', '-1',
-                       '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact',
-                       '-movflags', '+faststart', '-y', os.path.abspath(saida)]
+            cmd += ['-map', aout, '-c:a', 'aac', '-b:a', '192k']
+        if reencodar:
+            cmd += venc + ['-pix_fmt', 'yuv420p', '-r', FPS] + meta + [
+                '-movflags', '+faststart', '-y', os.path.abspath(saida)]
+        else:
+            # timer sozinho, no mesmo formato do criativo, em MPEG-TS (pra emendar sem re-encodar)
+            perfil = {'constrained baseline': 'baseline'}.get(info['profile'], info['profile'])
+            cmd += venc + ['-profile:v', perfil, '-pix_fmt', 'yuv420p', '-r', FPS]
+            if info['audio']:
+                cmd += ['-ar', str(info['sr']), '-ac', str(info['ch'])]
+            cmd += meta + ['-f', 'mpegts', '-y', 'timer.ts']
 
-        total = SEG + info['dur']
+        total = SEG + (info['dur'] if reencodar else 0)
         err_path = os.path.join(tmp, 'erro.txt')
         with open(err_path, 'w', encoding='utf-8', errors='replace') as ferr:
             p = subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=ferr,
@@ -366,8 +427,10 @@ def montar(ffmpeg, ffprobe, video, saida, segundos, fundo=None, use_nvenc=False,
         if p.returncode != 0:
             with open(err_path, encoding='utf-8', errors='replace') as f:
                 raise RuntimeError(f.read()[-600:] or 'ffmpeg falhou')
+        if not reencodar:
+            _emendar(ffmpeg, tmp, video, saida, info)
         if progresso:
             progresso(100)
-        return {'segundos': T, 'w': W, 'h': H}
+        return {'segundos': T, 'w': W, 'h': H, 'reencodado': reencodar, 'forcado': forcado}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
