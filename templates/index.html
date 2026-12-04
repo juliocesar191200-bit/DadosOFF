@@ -229,6 +229,36 @@
     .folder-input.ok    { border-color: var(--success); }
     .folder-hint { font-size: 11px; color: var(--text2); margin-top: 6px; }
 
+    /* Timer */
+    .mode-btn.active-timer { border-color: #facc15; background: rgba(250,204,21,.07); }
+    .mode-btn.active-timer .mode-title { color: #fde047; }
+    .drop-zone.timer-mode:hover, .drop-zone.timer-mode.active { border-color: #facc15; background: rgba(250,204,21,.05); }
+    .btn-primary.timer-mode { background: linear-gradient(135deg, #eab308, #f97316); color: #1a1200; }
+    .prog-fill.timer { background: linear-gradient(90deg, #facc15, #f97316); animation: none; transition: width .6s; }
+    .tbox { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+    .tlabel { font-size: 11px; color: var(--text2); font-weight: 700; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 10px; }
+    .trow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--text2); }
+    .tnum { width: 74px; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px;
+            padding: 8px 10px; color: var(--text); font-size: 14px; font-family: inherit; outline: none; }
+    .tnum:focus { border-color: #facc15; }
+    .nichos { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+    .nicho { position: relative; border: 2px solid var(--border); border-radius: 12px; overflow: hidden;
+             cursor: pointer; background: var(--surface2); transition: border-color .2s; }
+    .nicho:hover { border-color: #a16207; }
+    .nicho.sel { border-color: #facc15; box-shadow: 0 0 0 3px rgba(250,204,21,.18); }
+    .nicho .nthumb { height: 150px; background: #000 center/cover no-repeat; display: flex;
+                     align-items: center; justify-content: center; font-size: 30px; filter: blur(.6px) brightness(.8); }
+    .nicho .nnome { padding: 7px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .nicho .ntipo { position: absolute; top: 6px; left: 6px; font-size: 10px; font-weight: 700;
+                    background: rgba(0,0,0,.65); padding: 2px 6px; border-radius: 6px; }
+    .nicho .ndel { position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; border-radius: 50%;
+                   border: none; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; font-size: 12px; display: none; }
+    .nicho:hover .ndel { display: block; }
+    .nicho.novo { border-style: dashed; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                  min-height: 182px; color: var(--text2); font-size: 13px; gap: 6px; }
+    .novo-form { display: none; margin-top: 12px; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .novo-form.show { display: flex; }
+
     footer {
       padding: 14px 36px; border-top: 1px solid var(--border);
       text-align: center; font-size: 12px; color: var(--text2);
@@ -276,6 +306,49 @@
       <div class="mode-icon">📦</div>
       <div class="mode-title">Comprimir <span class="mode-badge badge-gpu">RTX 3060</span></div>
       <div class="mode-desc">Reduz o tamanho do arquivo mantendo boa qualidade. Você escolhe o nível.</div>
+    </div>
+    <div class="mode-btn" id="modeTimer" onclick="setMode('timer')">
+      <div class="mode-icon">⏱</div>
+      <div class="mode-title">Timer na Frente</div>
+      <div class="mode-desc">Coloca uma contagem regressiva (4 a 10 min, sorteada) antes do vídeo, com seta chamando pro clique.</div>
+    </div>
+  </div>
+
+  <!-- Painel do Timer -->
+  <div id="timerPanel" style="display:none">
+    <div class="tbox">
+      <div class="tlabel">📂 Salvar vídeos com Timer em</div>
+      <div class="folder-input-row">
+        <input class="folder-input" id="timerFolder" type="text"
+               placeholder="Cole ou digite o caminho da pasta..."
+               onchange="saveFolder('timer')" onblur="saveFolder('timer')">
+        <button class="btn btn-ghost" onclick="openOutput('timer')" style="padding:9px 14px;font-size:13px">Abrir 📁</button>
+      </div>
+      <div class="folder-hint" id="timerHint">Os vídeos prontos (timer + criativo) caem nessa pasta, com o mesmo nome do original.</div>
+    </div>
+
+    <div class="tbox">
+      <div class="tlabel">⏳ Tempo do timer (sorteado pra cada vídeo)</div>
+      <div class="trow">
+        de <input class="tnum" id="tMin" type="number" min="0.5" max="60" step="0.5" value="4" onchange="saveTimerPrefs()"> min
+        até <input class="tnum" id="tMax" type="number" min="0.5" max="60" step="0.5" value="10" onchange="saveTimerPrefs()"> min
+        <span style="margin-left:6px">— cada vídeo sai com um tempo diferente (ex.: 04:37, 07:12, 09:05)</span>
+      </div>
+    </div>
+
+    <div class="tbox">
+      <div class="tlabel">🖼 Fundo do timer (nicho)</div>
+      <div class="nichos" id="nichos"></div>
+      <div class="novo-form" id="novoForm">
+        <input class="folder-input" id="novoNome" type="text" placeholder="Nome do nicho (ex.: Emagrecimento)" style="flex:1;min-width:200px">
+        <label class="btn btn-ghost" style="padding:9px 14px;font-size:13px;cursor:pointer">
+          📎 <span id="novoArqTxt">Escolher foto ou vídeo</span>
+          <input type="file" id="novoArq" accept=".jpg,.jpeg,.png,.webp,.bmp,.mp4,.mov,.avi,.mkv,.webm,.m4v" style="display:none"
+                 onchange="document.getElementById('novoArqTxt').textContent = this.files[0] ? this.files[0].name : 'Escolher foto ou vídeo'">
+        </label>
+        <button class="btn btn-primary timer-mode" id="btnSalvarNicho" onclick="salvarNicho()" style="padding:9px 16px;font-size:13px">Salvar nicho</button>
+      </div>
+      <div class="folder-hint" id="nichoHint">A foto/vídeo entra desfocada e escurecida atrás do timer. Sem nicho, usa um quadro do próprio vídeo.</div>
     </div>
   </div>
 
@@ -376,14 +449,24 @@
 
   function setMode(mode) {
     currentMode = mode;
+    localStorage.setItem('dadosoff_modo', mode);
     const dz  = document.getElementById('dropZone');
     const btn = document.getElementById('btnProc');
     const qp  = document.getElementById('qualityPanel');
     document.getElementById('modeClean').className    = 'mode-btn' + (mode==='clean'    ? ' active-clean'    : '');
     document.getElementById('modeReencode').className = 'mode-btn' + (mode==='reencode' ? ' active-reencode' : '');
     document.getElementById('modeCompress').className = 'mode-btn' + (mode==='compress' ? ' active-reencode' : '');
+    document.getElementById('modeTimer').className    = 'mode-btn' + (mode==='timer'    ? ' active-timer'    : '');
     qp.style.display = mode === 'compress' ? 'block' : 'none';
-    if (mode === 'reencode') {
+    document.getElementById('timerPanel').style.display = mode === 'timer' ? 'block' : 'none';
+    document.querySelector('.folder-bar').style.display = mode === 'timer' ? 'none' : 'block';
+    dz.classList.remove('timer-mode');
+    if (mode === 'timer') {
+      dz.classList.remove('reencode-mode');
+      dz.classList.add('timer-mode');
+      btn.className = 'btn btn-primary timer-mode';
+      btn.innerHTML = '⏱ Colocar Timer';
+    } else if (mode === 'reencode') {
       dz.classList.add('reencode-mode');
       btn.className = 'btn btn-primary reencode-mode';
       btn.innerHTML = '🔄 Limpar + Re-encodar';
@@ -550,6 +633,11 @@
       fd.append('videos', file);
       fd.append('mode', currentMode === 'compress' ? 'reencode' : currentMode);
       fd.append('quality', currentQuality);
+      if (currentMode === 'timer') {
+        fd.append('nicho', nichoSel);
+        fd.append('tmin', document.getElementById('tMin').value);
+        fd.append('tmax', document.getElementById('tMax').value);
+      }
 
       try {
         const r   = await fetch('/upload', { method: 'POST', body: fd });
@@ -558,7 +646,7 @@
         if (job) {
           jobMap[job.job_id] = { uiId, status: null };
           loadAndShowMeta(uiId, job.job_id);
-          poll(job.job_id, uiId, currentMode);
+          poll(job.job_id, uiId, currentMode === 'compress' ? 'reencode' : currentMode);
         }
       } catch {
         setCard(uiId, 'error', '✗ Erro', 'Falha ao enviar');
@@ -585,7 +673,10 @@
         const d = await r.json();
 
         if (d.status === 'processing') {
-          if (mode === 'reencode') {
+          if (mode === 'timer') {
+            setCard(uiId, 'reencoding', `${d.pct || 0}%`, `⏱ Timer ${d.timer} + vídeo · montando${d.gpu ? ' na RTX' : ''}...`, 'timer');
+            document.getElementById(`prog-${uiId}`).style.width = Math.max(4, d.pct || 0) + '%';
+          } else if (mode === 'reencode') {
             const gpuTxt = d.gpu === true ? '⚡ RTX 3060' : d.gpu === false ? '🖥 CPU' : '...';
             setCard(uiId, 'reencoding', 'Re-encodando...', `Re-encodando via ${gpuTxt}`, 'reencode');
           } else {
@@ -594,7 +685,9 @@
         } else if (d.status === 'done') {
           clearInterval(iv);
           let subTxt = `Salvo: ${d.output_name}`;
-          if (mode === 'reencode' && currentMode !== 'compress') {
+          if (mode === 'timer') {
+            subTxt = `⏱ Timer ${d.timer} + vídeo → ${d.output_name}`;
+          } else if (mode === 'reencode' && currentMode !== 'compress') {
             subTxt = `Re-encodado${d.gpu ? ' via RTX 3060' : ' via CPU'} → ${d.output_name}`;
           } else if (currentMode === 'compress' && d.savings != null) {
             const before = d.input_size  >= 1e9 ? (d.input_size/1e9).toFixed(1)+'GB'  : (d.input_size/1e6).toFixed(1)+'MB';
@@ -602,6 +695,7 @@
             subTxt = `${before} → ${after}  (${d.savings}% menor)${d.gpu ? ' · RTX 3060' : ''}`;
           }
           setCard(uiId, 'done', '✓ Concluído', subTxt);
+          document.getElementById(`prog-${uiId}`).style.width = '';
           jobMap[jobId].status = 'done';
           show('btnOpen');
           animateRemoval(uiId);
@@ -609,7 +703,10 @@
           clearInterval(iv);
           setCard(uiId, 'error', '✗ Erro', d.error || 'Erro desconhecido');
           jobMap[jobId].status = 'error';
-        } else { return; }
+        } else {
+          if (mode === 'timer' && d.timer) setCard(uiId, 'queued', 'Na fila', `⏱ Timer ${d.timer} · aguardando a vez...`);
+          return;
+        }
 
         updateStats();
         checkDone();
@@ -642,18 +739,21 @@
     updateEstimates();
   }
 
-  async function openOutput() { await fetch('/open_output'); }
+  async function openOutput(tipo) {
+    if (!tipo && currentMode === 'timer') tipo = 'timer';
+    await fetch('/open_output' + (tipo === 'timer' ? '?tipo=timer' : ''));
+  }
 
-  async function saveFolder() {
-    const input = document.getElementById('folderInput');
-    const hint  = document.getElementById('folderHint');
+  async function saveFolder(tipo) {
+    const input = document.getElementById(tipo === 'timer' ? 'timerFolder' : 'folderInput');
+    const hint  = document.getElementById(tipo === 'timer' ? 'timerHint' : 'folderHint');
     const path  = input.value.trim();
     if (!path) return;
     try {
       const r = await fetch('/set_folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folder: path })
+        body: JSON.stringify({ folder: path, tipo: tipo || '' })
       });
       const d = await r.json();
       if (d.ok) {
@@ -675,10 +775,69 @@
       const r = await fetch('/current_folder');
       const d = await r.json();
       document.getElementById('folderInput').value = d.folder;
+      document.getElementById('timerFolder').value = d.timer;
     } catch {}
   }
 
   loadCurrentFolder();
+
+  // ───── Timer: nichos e tempo ─────
+  let nichoSel = localStorage.getItem('dadosoff_nicho') || '';
+  function saveTimerPrefs() {
+    localStorage.setItem('dadosoff_tmin', document.getElementById('tMin').value);
+    localStorage.setItem('dadosoff_tmax', document.getElementById('tMax').value);
+  }
+  if (localStorage.getItem('dadosoff_tmin')) document.getElementById('tMin').value = localStorage.getItem('dadosoff_tmin');
+  if (localStorage.getItem('dadosoff_tmax')) document.getElementById('tMax').value = localStorage.getItem('dadosoff_tmax');
+
+  function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+
+  async function loadNichos() {
+    let lista = [];
+    try { lista = await (await fetch('/nichos')).json(); } catch {}
+    if (nichoSel && !lista.some(n => n.id === nichoSel)) nichoSel = '';
+    const box = document.getElementById('nichos');
+    const card = (id, nome, thumb, tipo, apagavel) => `
+      <div class="nicho ${nichoSel === id ? 'sel' : ''}" onclick="escolherNicho('${id}')">
+        <div class="nthumb" style="${thumb ? `background-image:url('${thumb}')` : ''}">${thumb ? '' : '🎞'}</div>
+        ${tipo ? `<span class="ntipo">${tipo === 'video' ? '🎬 vídeo' : '🖼 foto'}</span>` : ''}
+        ${apagavel ? `<button class="ndel" title="Apagar nicho" onclick="event.stopPropagation(); apagarNicho('${id}', this)">✕</button>` : ''}
+        <div class="nnome">${esc(nome)}</div>
+      </div>`;
+    box.innerHTML = card('', 'Do próprio vídeo', '', '', false)
+      + lista.map(n => card(n.id, n.nome, `/nichos/${n.id}/thumb?v=${n.id}`, n.tipo, true)).join('')
+      + `<div class="nicho novo" onclick="document.getElementById('novoForm').classList.toggle('show')"><span style="font-size:26px">＋</span>Novo nicho</div>`;
+  }
+  function escolherNicho(id) { nichoSel = id; localStorage.setItem('dadosoff_nicho', id); loadNichos(); }
+  async function apagarNicho(id, el) {
+    const nome = el.closest('.nicho').querySelector('.nnome').textContent;
+    if (!confirm(`Apagar o nicho "${nome}"?`)) return;
+    await fetch(`/nichos/${id}`, { method: 'DELETE' });
+    loadNichos();
+  }
+  async function salvarNicho() {
+    const nome = document.getElementById('novoNome').value.trim();
+    const arq  = document.getElementById('novoArq').files[0];
+    const hint = document.getElementById('nichoHint');
+    if (!nome || !arq) { hint.textContent = '✗ Dê um nome e escolha a foto ou o vídeo do nicho.'; hint.style.color = 'var(--error)'; return; }
+    const btn = document.getElementById('btnSalvarNicho');
+    btn.disabled = true; btn.textContent = 'Salvando...';
+    const fd = new FormData(); fd.append('nome', nome); fd.append('arquivo', arq);
+    try {
+      const d = await (await fetch('/nichos', { method: 'POST', body: fd })).json();
+      if (d.ok) {
+        nichoSel = d.nicho.id; localStorage.setItem('dadosoff_nicho', nichoSel);
+        document.getElementById('novoNome').value = ''; document.getElementById('novoArq').value = '';
+        document.getElementById('novoArqTxt').textContent = 'Escolher foto ou vídeo';
+        document.getElementById('novoForm').classList.remove('show');
+        hint.textContent = `✓ Nicho "${nome}" salvo e selecionado.`; hint.style.color = 'var(--success)';
+      } else { hint.textContent = '✗ ' + (d.error || 'Erro'); hint.style.color = 'var(--error)'; }
+    } catch { hint.textContent = '✗ Falha ao enviar o arquivo.'; hint.style.color = 'var(--error)'; }
+    btn.disabled = false; btn.textContent = 'Salvar nicho';
+    loadNichos();
+  }
+  loadNichos();
+  if (['reencode','compress','timer'].includes(localStorage.getItem('dadosoff_modo'))) setMode(localStorage.getItem('dadosoff_modo'));
 
   // Heartbeat: servidor desliga sozinho quando o navegador fecha
   setInterval(() => fetch('/__ping').catch(() => {}), 15000);

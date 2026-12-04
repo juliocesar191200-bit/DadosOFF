@@ -11,6 +11,8 @@ import webbrowser
 from flask import Flask, render_template, request, jsonify
 from pathlib import Path
 from werkzeug.utils import secure_filename
+import shutil
+import timer_engine
 
 if getattr(sys, 'frozen', False):
     BASE_DIR     = os.path.dirname(sys.executable)
@@ -25,12 +27,42 @@ OUTPUT_FOLDER = os.path.join(BASE_DIR, 'output')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
-# Pasta de saída selecionada pelo usuário (sobrescreve OUTPUT_FOLDER)
-custom_output = {'folder': None}
+# Dados que sobrevivem a atualizações (nichos e pastas escolhidas)
+DATA_DIR    = os.environ.get('DADOSOFF_DADOS') or os.path.join(os.environ.get('LOCALAPPDATA') or BASE_DIR, 'DadosOFF')
+NICHOS_DIR  = os.path.join(DATA_DIR, 'nichos')
+NICHOS_JSON = os.path.join(NICHOS_DIR, 'nichos.json')
+CONFIG_JSON = os.path.join(DATA_DIR, 'config.json')
+os.makedirs(NICHOS_DIR, exist_ok=True)
+
+TIMER_FOLDER_PADRAO = os.path.join(OUTPUT_FOLDER, 'Com Timer')
+
+
+def _ler_json(path, padrao):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return padrao
+
+
+def _gravar_json(path, dados):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(dados, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+_cfg = _ler_json(CONFIG_JSON, {})
+# Pastas de saída escolhidas pelo usuário (sobrescrevem as padrão)
+custom_output = {'folder': _cfg.get('folder'), 'timer': _cfg.get('timer')}
+
+
+def _salvar_cfg():
+    _gravar_json(CONFIG_JSON, {'folder': custom_output['folder'], 'timer': custom_output['timer']})
 
 app = Flask(__name__, template_folder=TEMPLATE_DIR)
 
-BUILD_VERSION = "1.3 · 05/05/2026"
+BUILD_VERSION = "1.4 · 04/12/2026"
 
 jobs      = {}
 jobs_lock = threading.Lock()
@@ -230,6 +262,29 @@ def run_cmd(cmd, fallback_cmd=None, timeout=7200):
     return result
 
 
+def process_timer(job_id, input_path, output_path):
+    job = jobs[job_id]
+    use_nvenc = nvenc_available()
+
+    def prog(p):
+        with jobs_lock:
+            jobs[job_id]['pct'] = p
+
+    args = dict(segundos=job['timer_seg'], fundo=job.get('fundo'), progresso=prog)
+    try:
+        with jobs_lock:
+            jobs[job_id]['gpu'] = use_nvenc
+        timer_engine.montar(get_ffmpeg(), get_ffprobe(), input_path, output_path,
+                            use_nvenc=use_nvenc, **args)
+    except Exception:
+        if not use_nvenc:
+            raise
+        with jobs_lock:
+            jobs[job_id]['gpu'] = False
+        timer_engine.montar(get_ffmpeg(), get_ffprobe(), input_path, output_path,
+                            use_nvenc=False, **args)
+
+
 def process_video(job_id, input_path, output_path, mode, quality='media'):
     with semaphore:
         input_size = os.path.getsize(input_path)
@@ -242,7 +297,10 @@ def process_video(job_id, input_path, output_path, mode, quality='media'):
         preset     = COMPRESS_PRESETS.get(quality, COMPRESS_PRESETS['media'])
 
         try:
-            if mode == 'clean':
+            if mode == 'timer':
+                process_timer(job_id, input_path, output_path)
+                result = subprocess.CompletedProcess([], 0)
+            elif mode == 'clean':
                 cmd = build_cmd_clean(ffmpeg, input_path, output_path)
                 result = run_cmd(cmd)
             else:
@@ -268,6 +326,10 @@ def process_video(job_id, input_path, output_path, mode, quality='media'):
                 else:
                     jobs[job_id]['status'] = 'error'
                     jobs[job_id]['error']  = 'Erro no processamento'
+                    try:
+                        os.remove(output_path)
+                    except Exception:
+                        pass
 
         except subprocess.TimeoutExpired:
             with jobs_lock:
@@ -276,7 +338,11 @@ def process_video(job_id, input_path, output_path, mode, quality='media'):
         except Exception as e:
             with jobs_lock:
                 jobs[job_id]['status'] = 'error'
-                jobs[job_id]['error']  = str(e)
+                jobs[job_id]['error']  = str(e)[-300:]
+            try:
+                os.remove(output_path)
+            except Exception:
+                pass
         finally:
             try:
                 os.remove(input_path)
@@ -295,6 +361,19 @@ def upload():
     quality = request.form.get('quality', 'media')
     results = []
 
+    fundo, tmin, tmax = None, 240, 600
+    if mode == 'timer':
+        nicho = _achar_nicho(request.form.get('nicho', ''))
+        if nicho:
+            fundo = os.path.join(NICHOS_DIR, nicho['arquivo'])
+        try:
+            tmin = round(float(request.form.get('tmin', 4)) * 60)
+            tmax = round(float(request.form.get('tmax', 10)) * 60)
+        except ValueError:
+            pass
+        tmin = max(10, min(tmin, 3600))
+        tmax = max(10, min(tmax, 3600))
+
     for file in request.files.getlist('videos'):
         if not file.filename:
             continue
@@ -305,7 +384,11 @@ def upload():
         job_id      = str(uuid.uuid4())
         safe        = secure_filename(file.filename)
         input_path  = os.path.join(UPLOAD_FOLDER, f'{job_id}{ext}')
-        out_dir     = custom_output['folder'] or OUTPUT_FOLDER
+        if mode == 'timer':
+            out_dir = custom_output['timer'] or TIMER_FOLDER_PADRAO
+            safe    = Path(safe).stem + '.mp4'
+        else:
+            out_dir = custom_output['folder'] or OUTPUT_FOLDER
         os.makedirs(out_dir, exist_ok=True)
         output_path = os.path.join(out_dir, safe)
 
@@ -322,6 +405,10 @@ def upload():
                 'error':           None,
                 'metadata_before': meta_before,
             }
+            if mode == 'timer':
+                seg = timer_engine.sortear_segundos(tmin, tmax)
+                jobs[job_id].update({'timer_seg': seg, 'timer': timer_engine.mmss(seg),
+                                     'fundo': fundo, 'pct': 0})
 
         t = threading.Thread(
             target=process_video,
@@ -346,26 +433,116 @@ def get_status(job_id):
 @app.route('/set_folder', methods=['POST'])
 def set_folder():
     data   = request.get_json()
-    folder = (data.get('folder') or '').strip()
+    folder = (data.get('folder') or '').strip().strip('"')
+    tipo   = 'timer' if data.get('tipo') == 'timer' else 'folder'
     if not folder:
         return jsonify({'ok': False, 'error': 'Caminho vazio'})
     if not os.path.isabs(folder):
         return jsonify({'ok': False, 'error': 'Caminho inválido'})
-    os.makedirs(folder, exist_ok=True)
-    custom_output['folder'] = folder
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except Exception:
+        return jsonify({'ok': False, 'error': 'Não consegui criar a pasta'})
+    custom_output[tipo] = folder
+    _salvar_cfg()
     return jsonify({'ok': True, 'folder': folder})
 
 
 @app.route('/current_folder')
 def current_folder():
-    return jsonify({'folder': custom_output['folder'] or OUTPUT_FOLDER})
+    return jsonify({'folder': custom_output['folder'] or OUTPUT_FOLDER,
+                    'timer':  custom_output['timer'] or TIMER_FOLDER_PADRAO})
 
 
 @app.route('/open_output')
 def open_output():
-    folder = custom_output['folder'] or OUTPUT_FOLDER
+    if request.args.get('tipo') == 'timer':
+        folder = custom_output['timer'] or TIMER_FOLDER_PADRAO
+    else:
+        folder = custom_output['folder'] or OUTPUT_FOLDER
+    os.makedirs(folder, exist_ok=True)
     os.startfile(folder)
     return jsonify({'ok': True})
+
+
+# ───────── Nichos (foto ou vídeo de fundo do timer) ─────────
+NICHO_EXT = timer_engine.IMG_EXT | ALLOWED
+
+
+def _nichos():
+    return _ler_json(NICHOS_JSON, [])
+
+
+def _achar_nicho(nid):
+    return next((n for n in _nichos() if n['id'] == nid), None)
+
+
+@app.get('/nichos')
+def listar_nichos():
+    return jsonify(_nichos())
+
+
+@app.post('/nichos')
+def criar_nicho():
+    nome = (request.form.get('nome') or '').strip()[:40]
+    arq  = request.files.get('arquivo')
+    if not nome or not arq or not arq.filename:
+        return jsonify({'ok': False, 'error': 'Dê um nome e escolha a foto ou o vídeo'})
+    ext = Path(arq.filename).suffix.lower()
+    if ext not in NICHO_EXT:
+        return jsonify({'ok': False, 'error': 'Use foto (JPG/PNG/WEBP) ou vídeo (MP4/MOV...)'})
+    nid = uuid.uuid4().hex[:10]
+    nome_arq = f'{nid}{ext}'
+    destino = os.path.join(NICHOS_DIR, nome_arq)
+    arq.save(destino)
+    # miniatura pra mostrar na tela
+    thumb = os.path.join(NICHOS_DIR, f'{nid}_thumb.jpg')
+    try:
+        if ext in timer_engine.IMG_EXT:
+            from PIL import Image
+            im = Image.open(destino).convert('RGB')
+            im.thumbnail((360, 360))
+            im.save(thumb, quality=85)
+        else:
+            subprocess.run([get_ffmpeg(), '-v', 'error', '-ss', '1', '-i', destino,
+                            '-frames:v', '1', '-vf', 'scale=360:-2', '-y', thumb],
+                           capture_output=True, timeout=60, creationflags=_NO_WINDOW)
+    except Exception:
+        try:
+            os.remove(destino)
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': 'Não consegui abrir esse arquivo'})
+    lista = _nichos()
+    novo = {'id': nid, 'nome': nome, 'arquivo': nome_arq,
+            'tipo': 'foto' if ext in timer_engine.IMG_EXT else 'video'}
+    lista.append(novo)
+    _gravar_json(NICHOS_JSON, lista)
+    return jsonify({'ok': True, 'nicho': novo})
+
+
+@app.delete('/nichos/<nid>')
+def apagar_nicho(nid):
+    lista = _nichos()
+    n = next((x for x in lista if x['id'] == nid), None)
+    if not n:
+        return jsonify({'ok': False})
+    _gravar_json(NICHOS_JSON, [x for x in lista if x['id'] != nid])
+    for f in (n['arquivo'], f"{nid}_thumb.jpg"):
+        try:
+            os.remove(os.path.join(NICHOS_DIR, f))
+        except Exception:
+            pass
+    return jsonify({'ok': True})
+
+
+@app.get('/nichos/<nid>/thumb')
+def thumb_nicho(nid):
+    from flask import send_file, abort
+    p = os.path.join(NICHOS_DIR, f'{secure_filename(nid)}_thumb.jpg')
+    if not os.path.exists(p):
+        abort(404)
+    return send_file(p, mimetype='image/jpeg', max_age=0)
 
 
 if __name__ == '__main__':
